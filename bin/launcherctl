@@ -8,11 +8,14 @@
 //   launch <appid> | play <appid> | suspend [appid] | resume [appid]
 //   close <appid> | force-kill <appid> | clear-stale <key>
 //   audio-list | audio-set <auto|SINK>   (local audio output picker)
+//   steam-status | all-games | details <appid>
+//   install <appid> | uninstall <appid>  (NO confirmation, default drive)
+//   press <action>                       (feed one controller action to the UI)
 //   arrange-windows                      (bring off-screen windows back)
 //   volume [get|up|down|mute]            (current local output device volume)
 const net = require('net');
 
-const SOCK = '/run/user/1000/launcher.sock';
+const SOCK = `/run/user/${process.getuid()}/launcher.sock`;
 const [, , cmd, appid] = process.argv;
 
 if (!cmd) {

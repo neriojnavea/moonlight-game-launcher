@@ -10,11 +10,14 @@ Flags: --no-art   skip cover fetching (fast refresh; existing covers still used)
 """
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
 NO_ART = "--no-art" in sys.argv
-SYNC = Path.home() / "moonlight" / "sync-steam-apps.py"
+# Same lookup as main/util.js: $MOONLIGHT_HOME, ~/moonlight, then the bundled copy.
+CANDIDATES = [os.environ.get("MOONLIGHT_HOME"), Path.home() / "moonlight", Path(__file__).resolve().parent.parent / "host"]
+SYNC = next(p for p in (Path(c) / "sync-steam-apps.py" for c in CANDIDATES if c) if p.exists())
 
 # The sync script reads sys.argv at import time (DRY/NO_ART globals) — make
 # sure our flags don't leak into it; we set its globals explicitly instead.

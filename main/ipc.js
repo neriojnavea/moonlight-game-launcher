@@ -6,6 +6,8 @@ const logger = require('./logger');
 const { RUN, HOME } = require('./util');
 const audio = require('./audio');
 const display = require('./display');
+const x11 = require('./x11');
+const procs = require('./procs');
 
 const LOG_FILES = {
   launcher: logger.LOG_PATH,
@@ -14,11 +16,42 @@ const LOG_FILES = {
   res: `${RUN}/sunshine-res.log`,
 };
 
-function registerIpc({ lifecycle, library, window: win, config, evdev, sysmon, app }) {
+function registerIpc({ lifecycle, library, window: win, config, evdev, sysmon, app, steam, catalog, downloads }) {
   // ---- library ----
   ipcMain.handle('library:get', () => library.snapshot());
   ipcMain.handle('library:resync', () => library.refresh({ art: true }));
   library.on('updated', (snap) => win.send('library:updated', snap));
+
+  // ---- Steam: full library, install, downloads ----
+  ipcMain.handle('steam:library', () => catalog.snapshot());
+  ipcMain.handle('steam:refresh', () => { catalog.refresh({ start: true }).then(() => win.reassertFocus('steam started')); return { ok: true }; });
+  catalog.on('updated', (snap) => win.send('steam:libraryUpdated', snap));
+  ipcMain.handle('steam:details', (_e, { appid }) => catalog.details(appid));
+  catalog.on('details', (d) => win.send('steam:detailsUpdated', d));
+  ipcMain.handle('steam:folders', async () => {
+    try { await steam.waitReady(); return { ok: true, folders: await steam.folders() }; }
+    catch (e) { return { ok: false, error: e.message }; }
+  });
+  ipcMain.handle('steam:install', async (_e, { appid, folder }) => {
+    const r = await steam.install(appid, folder);
+    if (r.needsUser) await showSteamPrompt(win);
+    else win.reassertFocus('install started');
+    setTimeout(() => catalog.refresh(), 2500);   // Steam lists it a moment later
+    return r;
+  });
+  ipcMain.handle('steam:uninstall', (_e, { appid }) => uninstallGame({ lifecycle, steam, catalog }, appid));
+  ipcMain.handle('steam:status', () => steam.status());
+  ipcMain.handle('steam:downloads', () => downloads.last);
+  ipcMain.handle('steam:setDownloads', async (_e, { on }) => {
+    try { await steam.setDownloadsEnabled(on); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+  });
+  ipcMain.handle('steam:restart', async () => {
+    if (lifecycle.otherActiveGames(null).length) return { ok: false, error: 'close your open game first' };
+    const r = await steam.restart();
+    win.reassertFocus('steam restarted');
+    catalog.refresh();
+    return r;
+  });
 
   // ---- game ops ----
   ipcMain.handle('game:play', (_e, { appid }) => lifecycle.play(appid));
@@ -156,4 +189,28 @@ function registerIpc({ lifecycle, library, window: win, config, evdev, sysmon, a
   });
 }
 
-module.exports = { registerIpc, LOG_FILES };
+// Never uninstall under a live or parked game.
+async function uninstallGame({ lifecycle, steam, catalog }, appid) {
+  await lifecycle.reconcile();
+  if (lifecycle.stateOf(appid) !== 'NOT_RUNNING') return { ok: false, error: 'close the game first' };
+  const r = await steam.uninstall(appid);
+  catalog.refresh();
+  return r;
+}
+
+// License / CD-key prompts are the user's to answer: bring Steam's window forward.
+// Guide brings the launcher back.
+async function showSteamPrompt(win) {
+  await new Promise((r) => setTimeout(r, 1200));
+  const { stdout } = await require('./util').run('pgrep', ['-x', 'steam']);
+  const pids = new Set();
+  for (const p of stdout.split('\n').filter(Boolean)) for (const q of await procs.treeOf(p)) pids.add(q);
+  const wins = await x11.windowsForPids(pids);
+  for (const w of wins) w.name = await x11.windowName(w.wid);
+  const w = wins.filter((x) => !['Steam', 'Launching...'].includes(x.name)).pop() || wins.pop();
+  if (!w) return;
+  win.hide();
+  await x11.activate(w.wid);
+}
+
+module.exports = { registerIpc, uninstallGame, showSteamPrompt, LOG_FILES };

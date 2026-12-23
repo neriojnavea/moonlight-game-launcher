@@ -158,7 +158,7 @@ scripts (`~/moonlight/suspend-game.sh`, `resume-game.sh`, `gamectl`,
 ## 7. Commands
 
 ```bash
-npm test                                   # 35 unit tests — no X/Steam/pad needed
+npm test                                   # 41 unit tests — no X/Steam/pad needed
 ./bin/launcher.sh                          # run (sets env itself; works from SSH)
 ./bin/launcherctl <cmd> [appid]            # ping|status|frozen|launch|play|suspend|
                                            # resume|close|force-kill|clear-stale|
@@ -193,12 +193,40 @@ still passes (the scripts must remain untouched and equivalent).
 | `renderer/components/volume.js` | Shared **volume row** (Settings → Audio top + inline Guide-overlay row). User-approved spec 2026-11-08: controls the **current local output device** only (never the game master / never the stream); ◀ ▶ = 5% steps 0–100 (hard cap, no boost), A = mute toggle, `sfx.tick()` at the new level (plays even with UI sounds off); disabled with a note while streaming ("adjust on your device") or when the output is "Stream only". Rules live in host `audio-output.sh volume`; `launcherctl volume [get\|up\|down\|mute]`. |
 | `main/audio.js` + `renderer/components/audio-picker.js` | Local audio output picker. Thin client of the host's `~/moonlight/audio/audio-output.sh`, which owns every rule (no mid-stream changes, never `VirtualSurround71`). Shown inside Settings → Audio, and as a quick dialog from the overlay's "Audio output" item. Start is deferred 250 ms so the View+Start Debug chord never opens Settings. Never re-implement the sink rules here. |
 | `renderer/start-game.js` | Shared play entry; singleGameMode confirm lives here. |
+| `main/steam.js` · `catalog.js` · `download-policy.js` · `timetobeat.js` · `cache.js` | Steam bridge; all-games + game page data (cache in `~/.cache/moonlight-launcher`); download pausing; IGDB. See §10. |
+| `renderer/screens/all-games.js` · `game.js` · `components/osk.mjs` · `catalog.mjs` | All games grid, game page, on-screen keyboard, pure list/action logic (unit-tested). |
 | `renderer/screens/` | library / overlay / debug views (dumb views over state snapshots). |
 | `config.default.json` | Defaults; user overrides merge from `config.json` (gitignored). |
 
-## 9. Hard-coded host coupling
+## 9. Host coupling
 
-`/home/nerio/moonlight` (scripts, covers) and `/run/user/1000` (state, socket,
-logs) are hard-coded in `main/util.js` and the bin scripts. Steam library paths
-come from the host's `libraryfolders.vdf`. Portability = introduce a config
-block for these; until then, do not assume this runs anywhere but the host.
+`main/util.js` resolves everything: `RUN` = `/run/user/<uid>`, `HOME`, and `MOON` =
+`$MOONLIGHT_HOME` → `~/moonlight` (if it has `suspend-game.sh`) → bundled `host/`.
+**On the original host the live scripts are `~/moonlight/*`; `host/` holds portable
+copies.** After changing a live script, port the change to `host/` as well.
+
+## 10. Steam bridge (`main/steam.js`) — added 2026-12-23
+
+- Steam must be started with `Steam.flags()` (`-cef-enable-debugging -devtools-port
+  9223`, 127.0.0.1 only). Default port 8080 is taken on the host, hence 9223. Flags are
+  ignored by a running client → status `no-port` → Settings → Downloads → Restart Steam.
+- **A suspended game means Steam is frozen.** `eval()` fails fast when
+  `sunshine-susp-steam.pids` exists. Never wake Steam to answer a UI request.
+- Steam's `installed` flag is already true during a FIRST download. "Playable" = present
+  in `library.js` (StateFlags & 4). Steam reports no current download while paused.
+- Install = `OpenInstallWizard` → state 7 → `SetInstallFolder` → `ContinueInstall`.
+  States 4/8/13 (CD key, license, signup) go to the user; **never auto-accept them**.
+  Uninstall = `OpenUninstallWizard([id],'0',true)`; our dialog is the only confirmation,
+  and `uninstallGame()` refuses while the game is running or parked.
+- Steam dialogs open BEHIND the launcher. During a launch, `launchNeedsUser()` detects
+  one and `showSteamPrompt()` hides the launcher and focuses it (Guide returns).
+- `suspend-game.sh <appid>` falls back to the FOCUSED window when that game is not
+  running and froze a Steam dialog that way. `_suspendVerified` now checks first; keep it.
+- `download-policy.js` only resumes a queue it paused itself (flag file in RUN survives a
+  launcher restart) and backs off if the user resumes by hand.
+- User decisions (2026-12-23): A opens the game page (it does not start the game);
+  downloads pause while playing or streaming; one confirmation, in the launcher only.
+- HowLongToBeat is off limits (robots.txt prohibits automated access) → IGDB.
+- UI tests without a pad: `launcherctl press <action>` + the `screenshot` command. Stop a
+  test at its first failure, and do not put `AppId=<n>` in a shell command: the
+  launcher's own `pgrep` will match it as a running game.

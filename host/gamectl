@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# gamectl - inspect the foreground game and verify Moonlight auto-pause.
+# Usage: gamectl {status|ps|watch|log|test|verify|suspend|resume}
+export DISPLAY="${DISPLAY:-:0}"
+export XAUTHORITY="${XAUTHORITY:-/run/user/$(id -u)/gdm/Xauthority}"
+RUN=/run/user/$(id -u)
+STATE=$RUN/sunshine-suspended.pids          # legacy single-file state (pre quick-resume)
+LOG=$RUN/sunshine-suspend.log
+
+# appid -> game name, from the Steam manifests
+game_name(){
+  local id=$1 f
+  while read -r d; do
+    f="$d/steamapps/appmanifest_${id}.acf"
+    [ -f "$f" ] && { grep -m1 '"name"' "$f" | sed 's/.*"name"[^"]*"//; s/"$//'; return; }
+  done < <(grep -oP '"path"\s+"\K[^"]+' "$HOME/.local/share/Steam/steamapps/libraryfolders.vdf" 2>/dev/null)
+  echo "appid $id"
+}
+DIR="$(dirname "$(readlink -f "$0")")"
+CONF=$HOME/.config/sunshine/sunshine.conf
+
+c_g=$'\033[32m'; c_r=$'\033[31m'; c_y=$'\033[33m'; c_b=$'\033[1m'; c_0=$'\033[0m'
+ok(){ printf "  ${c_g}OK${c_0}   %s\n" "$1"; }
+bad(){ printf "  ${c_r}FAIL${c_0} %s\n" "$1"; }
+warn(){ printf "  ${c_y}WARN${c_0} %s\n" "$1"; }
+
+# Resolve the focused window -> PID, comm, title. Echoes "PID|COMM|TITLE" or empty.
+focused(){
+  local wid pid comm title
+  wid=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | grep -oE '0x[0-9a-fA-F]+' | head -1)
+  [ -z "$wid" ] || [ "$wid" = "0x0" ] && return 1
+  pid=$(xprop -id "$wid" _NET_WM_PID 2>/dev/null | grep -oE '[0-9]+$')
+  [ -z "$pid" ] && return 1
+  comm=$(ps -o comm= -p "$pid" 2>/dev/null)
+  title=$(xprop -id "$wid" _NET_WM_NAME 2>/dev/null | sed -E 's/.*= "?//; s/"$//')
+  printf '%s|%s|%s' "$pid" "$comm" "$title"
+}
+
+# Human-readable run-state from a root pid: SUSPENDED / RUNNING / GONE
+runstate(){
+  local st; st=$(ps -o state= -p "$1" 2>/dev/null | tr -d ' ')
+  [ -z "$st" ] && { echo GONE; return; }
+  case "$st" in T*) echo SUSPENDED;; *) echo RUNNING;; esac
+}
+
+cmd_status(){
+  local res rate
+  printf "${c_b}== Host display ==${c_0}\n  %s\n\n" "$($DIR/display-mode.sh status 2>/dev/null || echo '?')"
+  printf "${c_b}== Foreground game ==${c_0}\n"
+  local f; f=$(focused) || { echo "  (no focused window — idle desktop)"; return; }
+  local pid=${f%%|*}; local rest=${f#*|}; local comm=${rest%%|*}; local title=${rest#*|}
+  case "$comm" in
+    xfdesktop|xfwm4|xfce4-panel|xfce4-session|Thunar|xfce4-termi*|xfsettingsd)
+      printf "  Desktop shell in focus (%s) — no game.\n" "$comm"; return;;
+  esac
+  local rs; rs=$(runstate "$pid")
+  local cpu nproc
+  cpu=$(ps -o %cpu= -p "$pid" 2>/dev/null | tr -d ' ')
+  nproc=$(pstree -lp "$pid" 2>/dev/null | grep -oP '\(\K[0-9]+' | wc -l)
+  printf "  Title : %s\n" "${title:-<none>}"
+  printf "  Proc  : %s (pid %s)\n" "$comm" "$pid"
+  printf "  Tree  : %s processes/threads\n" "$nproc"
+  if [ "$rs" = SUSPENDED ]; then printf "  CPU   : 0%% now (frozen) — %s%% lifetime avg\n" "${cpu:-?}"
+  else printf "  CPU   : %s%% (lifetime avg)\n" "${cpu:-?}"; fi
+  if [ "$rs" = SUSPENDED ]; then printf "  State : ${c_y}SUSPENDED (frozen)${c_0}\n"
+  else printf "  State : ${c_g}RUNNING${c_0}\n"; fi
+  local parked; parked=$(ls "$RUN"/sunshine-susp-*.pids 2>/dev/null | grep -vc 'susp-steam')
+  [ "${parked:-0}" -gt 0 ] && printf "  Parked: ${c_y}%s game(s) suspended${c_0} — see 'gamectl frozen'\n" "$parked"
+}
+
+cmd_frozen(){
+  printf "${c_b}== Parked (suspended) games ==${c_0}\n"
+  local any=0 f key pids alive total
+  for f in "$RUN"/sunshine-susp-*.pids; do
+    [ -e "$f" ] || continue
+    key=$(basename "$f" .pids); key=${key#sunshine-susp-}
+    pids=$(cat "$f" 2>/dev/null)
+    total=$(printf '%s\n' $pids | grep -c '[0-9]')
+    alive=0
+    for p in $pids; do kill -0 "$p" 2>/dev/null && alive=$((alive+1)); done
+    any=1
+    if [ "$key" = "steam" ]; then
+      printf "  %-34s %s pids (%s alive)\n" "Steam client" "$total" "$alive"
+    elif [ "$alive" -eq 0 ]; then
+      printf "  ${c_y}%-34s STALE — process gone, safe to clear${c_0}\n" "$(game_name "$key")"
+    else
+      printf "  ${c_g}%-34s${c_0} %s pids (%s alive)  [resume: gamectl resume %s]\n" \
+             "$(game_name "$key")" "$total" "$alive" "$key"
+    fi
+  done
+  [ -f "$RUN/sunshine-susp-last" ] && printf "  last parked: %s\n" "$(game_name "$(cat "$RUN/sunshine-susp-last")")"
+  [ "$any" -eq 0 ] && echo "  (nothing parked)"
+}
+
+cmd_resume_all(){
+  printf "${c_b}== Resuming everything parked ==${c_0}\n"
+  local f n=0
+  for f in "$RUN"/sunshine-susp-*.pids; do
+    [ -e "$f" ] || continue
+    kill -CONT $(cat "$f") 2>/dev/null
+    rm -f "$f"; n=$((n+1))
+  done
+  rm -f "$RUN/sunshine-susp-last" "$STATE"
+  [ "$n" -eq 0 ] && echo "  (nothing was parked)" || ok "resumed and cleared $n state file(s)"
+}
+
+cmd_ps(){
+  printf "${c_b}== Likely game processes (.exe / high CPU) ==${c_0}\n"
+  printf "  %-7s %-5s %-6s %s\n" PID STATE %CPU COMMAND
+  ps -eo pid,state,%cpu,comm --sort=-%cpu 2>/dev/null \
+    | awk 'NR>1 && ($4 ~ /\.exe$/ || $3+0 > 5){printf "  %-7s %-5s %-6s %s\n",$1,$2,$3,$4}' | head -15
+  echo "  (state T = suspended/frozen)"
+}
+
+cmd_watch(){ printf "watching — Ctrl+C to stop\n"; while true; do clear; date '+%F %T'; echo; cmd_status; sleep 1; done; }
+
+cmd_log(){ [ -f "$LOG" ] && tail -n "${1:-20}" "$LOG" || echo "(no log yet at $LOG)"; }
+
+cmd_suspend(){ "$DIR/suspend-game.sh" "$1"; echo "ran suspend-game.sh ${1:-}"; cmd_frozen; }
+cmd_resume(){  "$DIR/resume-game.sh"  "$1"; echo "ran resume-game.sh ${1:-}";  cmd_frozen; }
+
+cmd_test(){
+  printf "${c_b}== Self-test: suspend -> verify -> resume ==${c_0}\n"
+  local f; f=$(focused) || { bad "no focused window to test (launch/focus a game first)"; return 1; }
+  local pid=${f%%|*}; local comm=$(x=${f#*|}; echo "${x%%|*}")
+  case "$comm" in xfdesktop|xfwm4|xfce4-panel|Thunar|xfce4-termi*) bad "desktop in focus, not a game ($comm)"; return 1;; esac
+  printf "  target: %s (pid %s)\n" "$comm" "$pid"
+  "$DIR/suspend-game.sh"; sleep 1
+  [ "$(runstate "$pid")" = SUSPENDED ] && ok "froze on disconnect (state T)" || { bad "did NOT freeze"; "$DIR/resume-game.sh"; return 1; }
+  "$DIR/resume-game.sh"; sleep 1
+  [ "$(runstate "$pid")" = RUNNING ] && ok "resumed on reconnect (state R/S)" || { bad "did NOT resume — run: gamectl resume"; return 1; }
+  printf "  ${c_g}PASS — auto-pause works for %s${c_0}\n" "$comm"
+}
+
+cmd_verify(){
+  printf "${c_b}== Verify auto-pause wiring ==${c_0}\n"
+  [ -x "$DIR/suspend-game.sh" ] && ok "suspend-game.sh present & executable" || bad "suspend-game.sh missing/not executable"
+  [ -x "$DIR/resume-game.sh" ]  && ok "resume-game.sh present & executable"  || bad "resume-game.sh missing/not executable"
+  # Auto-pause is UNHOOKED from Sunshine (2026-07-19, user decision): stop/resume
+  # will be owned by a custom launcher. Scripts stay on disk, but NOTHING in the
+  # Sunshine config may call them.
+  local napps
+  napps=$(python3 -c "
+import json
+d=json.load(open('$HOME/.config/sunshine/apps.json'))
+print(sum(1 for a in d['apps'] for c in a.get('prep-cmd',[]) if 'suspend-game.sh' in c.get('undo','')))" 2>/dev/null)
+  [ "${napps:-0}" -eq 0 ] && ok "pause correctly UNHOOKED from apps.json (launcher will own it)" \
+                          || bad "pause still wired in apps.json ($napps entries) — re-run sync-steam-apps.py"
+  if grep -q 'global_prep_cmd.*suspend-game.sh' "$CONF" 2>/dev/null; then
+    bad "pause wired in global_prep_cmd — should be unhooked"
+  else ok "pause correctly absent from global_prep_cmd"; fi
+  [ -x "$DIR/set-client-res.sh" ] && ok "set-client-res.sh present & executable" || bad "set-client-res.sh missing/not executable"
+  [ -x "$DIR/restore-res.sh" ]  && ok "restore-res.sh present & executable"  || bad "restore-res.sh missing/not executable"
+  if grep -q 'global_prep_cmd.*set-client-res.sh' "$CONF" 2>/dev/null; then ok "auto-resolution wired in global_prep_cmd"; else bad "auto-resolution NOT set in sunshine.conf"; fi
+  pgrep -x sunshine >/dev/null && ok "sunshine is running (pid $(pgrep -x sunshine))" || bad "sunshine not running"
+  command -v xprop >/dev/null && ok "xprop available" || bad "xprop missing (apt install x11-utils)"
+  command -v pstree >/dev/null && ok "pstree available" || bad "pstree missing (apt install psmisc)"
+}
+
+case "${1:-status}" in
+  status) cmd_status;;
+  ps)     cmd_ps;;
+  watch)  cmd_watch;;
+  log)    cmd_log "$2";;
+  test)   cmd_test;;
+  verify) cmd_verify;;
+  frozen) cmd_frozen;;
+  resume-all) cmd_resume_all;;
+  suspend)cmd_suspend "$2";;
+  resume) cmd_resume "$2";;
+  *) echo "usage: gamectl {status|ps|watch|log|frozen|test|verify|suspend [appid]|resume [appid]|resume-all}";;
+esac

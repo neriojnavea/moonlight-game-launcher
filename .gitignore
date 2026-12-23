@@ -3,3 +3,6 @@ config.json
 covers/
 *.log
 .DS_Store
+secrets.json
+*.bak-*
+__pycache__/

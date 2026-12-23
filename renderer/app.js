@@ -8,9 +8,15 @@ import { LibraryScreen } from './screens/library.js';
 import { OverlayScreen } from './screens/overlay.js';
 import { DebugScreen } from './screens/debug.js';
 import { SettingsScreen } from './screens/settings.js';
+import { AllGamesScreen } from './screens/all-games.js';
+import { GameScreen } from './screens/game.js';
+import { oskOpen, oskHandle } from './components/osk.mjs';
+import { fileUrl } from './catalog.mjs';
 
 const store = {
   library: { games: [] },
+  all: { games: [], status: null },   // every owned Steam game
+  downloads: null,
   game: { games: {}, steam: {}, lastParked: null, currentGame: null },
   config: null,
   stats: null,
@@ -21,8 +27,14 @@ const store = {
 
 const input = new InputManager();
 
+// The game page returns to whichever list opened it.
+let gameFrom = 'library';
+const openGame = (appid) => { gameFrom = store.screen; return switchScreen('game', appid); };
+
 const screens = {
-  library: new LibraryScreen({ el: document.getElementById('screen-library'), store }),
+  library: new LibraryScreen({ el: document.getElementById('screen-library'), store, openGame, openAll: () => switchScreen('all') }),
+  all: new AllGamesScreen({ el: document.getElementById('screen-all'), store, openGame, close: () => switchScreen('library') }),
+  game: new GameScreen({ el: document.getElementById('screen-game'), store, close: () => switchScreen(gameFrom) }),
   overlay: new OverlayScreen({ el: document.getElementById('screen-overlay'), store }),
   debug: new DebugScreen({ el: document.getElementById('screen-debug'), store }),
   settings: new SettingsScreen({
@@ -41,7 +53,7 @@ function setAmbient(url) {
   const next = ambientCurrent === 'a' ? 'b' : 'a';
   const nextEl = document.getElementById(`ambient-${next}`);
   const curEl = document.getElementById(`ambient-${ambientCurrent}`);
-  nextEl.style.backgroundImage = url ? `url("file://${url}")` : 'none';
+  nextEl.style.backgroundImage = url ? `url("${fileUrl(url)}")` : 'none';
   nextEl.classList.add('visible');
   curEl.classList.remove('visible');
   ambientCurrent = next;
@@ -52,6 +64,8 @@ function refreshAmbient() {
   let g = null;
   if (store.screen === 'overlay') g = store.library.games.find((x) => x.appid === screens.overlay.appid);
   else g = store.library.games[screens.library.focused];
+  if (store.screen === 'game') return setAmbient(screens.game.cover());
+  if (store.screen === 'all') g = screens.all.current();
   setAmbient(g && g.cover ? g.cover : null);
 }
 
@@ -68,6 +82,9 @@ async function switchScreen(name, arg) {
   if (name === 'debug') await screens.debug.enter();
   if (name === 'settings') await screens.settings.enter();
   if (name === 'library') screens.library.update();
+  if (name === 'all') { if (store.prevScreen === 'game') screens.all.rebuild(); else screens.all.enter(); }
+  if (name === 'game' && arg) screens.game.enter(arg);
+  else if (name === 'game') screens.game.render();
   refreshAmbient();
 }
 
@@ -89,6 +106,7 @@ async function routeAction(action) {
   const why = dropReason({ paused: document.body.classList.contains('paused') });
   if (why) { console.warn(`action '${action}' dropped: ${why}`); return; }
   if (dialogOpen()) { dialogHandle(action); return; }
+  if (oskOpen()) { oskHandle(action); return; }
   if (action === 'debug') {
     if (store.screen === 'debug') await switchScreen(store.prevScreen === 'debug' ? 'library' : store.prevScreen);
     else await switchScreen('debug');
@@ -106,6 +124,8 @@ async function routeAction(action) {
 input.onBrand((brand) => {
   store.glyphs = glyphSet(brand);
   screens.library.renderHints();
+  if (store.screen === 'all') screens.all.renderHints();
+  if (store.screen === 'game') screens.game.renderHints();
   if (store.screen === 'overlay') screens.overlay.renderHints();
 });
 
@@ -122,7 +142,8 @@ window.launcher.nav.onVisibility(async ({ visible, mode, appid }) => {
   if (!visible) { input.stop(); return; }
   input.start();
   if (mode === 'overlay') await switchScreen('overlay', appid);
-  else await switchScreen('library');
+  else if (store.screen === 'game') screens.game.render();   // came back from the game: stay on its page
+  else if (store.screen !== 'all') await switchScreen('library');
   refreshAmbient();
 });
 
@@ -130,6 +151,8 @@ window.launcher.library.onUpdated((snap) => {
   store.library = snap;
   screens.library.rebuild();
   if (store.screen === 'overlay') screens.overlay.render();
+  if (store.screen === 'all') screens.all.update();
+  if (store.screen === 'game') screens.game.render();
   refreshAmbient();
 });
 
@@ -137,6 +160,19 @@ window.launcher.state.onUpdated((snap) => {
   store.game = snap;
   screens.library.update();
   if (store.screen === 'overlay') screens.overlay.render();
+  if (store.screen === 'all') screens.all.update();
+  if (store.screen === 'game') screens.game.render();
+});
+
+window.launcher.steam.onLibrary((snap) => {
+  store.all = snap;
+  if (store.screen === 'all') screens.all.rebuild();
+  if (store.screen === 'game') screens.game.render();
+});
+window.launcher.steam.onDetails((d) => { if (store.screen === 'game') screens.game.onDetails(d); });
+window.launcher.steam.onDownloads((d) => {
+  store.downloads = d;
+  if (store.screen === 'game') screens.game.renderActions();
 });
 
 window.launcher.config.onUpdated((cfg) => applyConfig(cfg));
@@ -160,6 +196,7 @@ function applyConfig(cfg) {
   applyConfig(await window.launcher.config.get());
   store.library = await window.launcher.library.get();
   store.game = await window.launcher.state.get();
+  store.all = await window.launcher.steam.library();
   store.stats = await window.launcher.sys.stats();
   screens.library.rebuild();
   document.getElementById('screen-library').classList.add('active');

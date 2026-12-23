@@ -9,6 +9,7 @@ import { getVolume, volumeHtml, volumeCmdFor, changeVolume } from '../components
 const CATEGORIES = [
   { id: 'audio', icon: '🔊', label: 'Audio' },
   { id: 'display', icon: '🖥\uFE0F', label: 'Display' },
+  { id: 'downloads', icon: '⤓', label: 'Downloads' },
   { id: 'interface', icon: '✨', label: 'Interface' },
   { id: 'debug', icon: '🐞', label: 'Debug' },
 ];
@@ -19,6 +20,12 @@ const GLYPHS = [
   { value: 'ps', label: 'PlayStation' },
   { value: 'nintendo', label: 'Nintendo' },
   { value: 'generic', label: 'Generic' },
+];
+
+const POLICIES = [
+  { value: 'playingOrStreaming', label: 'While playing or streaming' },
+  { value: 'playing', label: 'While playing' },
+  { value: 'never', label: 'Never' },
 ];
 
 export class SettingsScreen {
@@ -33,6 +40,7 @@ export class SettingsScreen {
     this.audio = null;       // last audio-output.sh list
     this.display = null;     // last display-mode status
     this.volume = null;      // last audio-output.sh volume get
+    this.steam = null;       // {status, folders}
     this.busy = false;
     this.el.innerHTML = `
       <div class="set-header"><div class="set-title">Settings</div></div>
@@ -52,6 +60,7 @@ export class SettingsScreen {
   }
 
   async refresh() {
+    this.refreshSteam();
     const [audio, display, volume] = await Promise.all([
       window.launcher.audio.list().catch((e) => ({ ok: false, error: e.message })),
       window.launcher.display.status().catch((e) => ({ ok: false, error: e.message })),
@@ -61,6 +70,13 @@ export class SettingsScreen {
     this.display = display;
     this.volume = volume;
     this.render();
+  }
+
+  async refreshSteam() {
+    const status = await window.launcher.steam.status().catch(() => 'off');
+    const f = status === 'ready' ? await window.launcher.steam.folders() : null;
+    this.steam = { status, folders: f?.ok ? f.folders : [] };
+    if (this.store.screen === 'settings') this.render();
   }
 
   // ---- panel model: rows; focusable rows have an `act` ----
@@ -112,6 +128,26 @@ export class SettingsScreen {
         });
         rows.push({ kind: 'action', label: 'Refresh', detail: 're-read the display state', act: () => this.refresh() });
         rows.push({ kind: 'note', text: 'The display switches automatically: streaming display while a client is connected, LG when it disconnects.' });
+        return rows;
+      }
+      case 'downloads': {
+        const s = this.steam, sc = cfg.steam || {};
+        if (!s) return [{ kind: 'note', text: 'Loading…' }];
+        const p = POLICIES.find((x) => x.value === sc.downloadPolicy) || POLICIES[0];
+        const rows = [
+          { kind: 'heading', text: 'Downloads' },
+          { kind: 'choice', label: 'Pause downloads', value: p.label, act: (dir = 1) => {
+            const i = (POLICIES.indexOf(p) + dir + POLICIES.length) % POLICIES.length;
+            return this.setConfig({ steam: { downloadPolicy: POLICIES[i].value } });
+          } },
+          { kind: 'heading', text: 'Default install drive' },
+          ...s.folders.map((f) => ({ kind: 'option', label: f.label, detail: `${(f.free / 1e9).toFixed(0)} GB free`, selected: f.isDefault,
+            act: async () => { await this.setConfig({ steam: { installFolder: f.path } }); await this.refreshSteam(); } })),
+        ];
+        if (!s.folders.length) rows.push({ kind: 'note', text: 'Drives are listed while Steam is running and not frozen.' });
+        rows.push({ kind: 'heading', text: 'Steam' }, { kind: 'info', label: 'Status', value: { ready: 'Connected', 'no-port': 'Running without library access', off: 'Off', frozen: 'Frozen with a suspended game', starting: 'Starting', 'signed-out': 'Not signed in' }[s.status] || s.status });
+        if (s.status === 'no-port') rows.push({ kind: 'action', label: 'Restart Steam', detail: 'needed once when Steam was not started by the launcher', act: () => this.restartSteam() });
+        rows.push({ kind: 'note', text: 'You can still pick another drive each time you install. The launcher only resumes downloads it paused itself.' });
         return rows;
       }
       case 'interface': {
@@ -252,6 +288,13 @@ export class SettingsScreen {
       toast(r.deferred ? `${label}: applies when the stream ends` : `Audio → ${label}`, 'ok');
     });
     await this.refresh();
+  }
+
+  async restartSteam() {
+    toast('Restarting Steam…');
+    const r = await this.withBusy(() => window.launcher.steam.restart());
+    if (!r?.ok) { sfx.error(); toast(`Steam: ${r?.error || 'no response'}`, 'error'); } else toast('Steam connected', 'ok');
+    await this.refreshSteam();
   }
 
   async switchLocal() {

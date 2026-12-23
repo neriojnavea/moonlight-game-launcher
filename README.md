@@ -10,17 +10,22 @@ Built for streaming a headless RTX desktop to Moonlight clients (iPhone,
 MacBook) over Tailscale, but the design is general to any XFCE/Xorg + NVIDIA +
 Steam host.
 
-> **Heads up:** this is a personal project tailored to one specific host
-> (`~/moonlight` on an Ubuntu 25.10 / XFCE / Xorg / RTX 3070 machine). Paths are
-> currently hard-coded (`/home/nerio/moonlight`, `/run/user/1000`). It's shared
-> as a reference and a starting point, not a turnkey install. See
-> [Coupling & portability](#coupling--portability).
+> **Heads up:** this is a personal project built for one host (Ubuntu 25.10 / XFCE /
+> Xorg / RTX 3070). It should run on similar machines, but only that one is tested.
+> See [Coupling & portability](#coupling--portability).
 
 ## Features
 
 - **Library rail** — installed Steam games with portrait box art, ambient
   art background, glow/scale focus animations, and live status badges
   (Running / Suspended / Stale).
+- **All games** (RB) — every Steam game you own, installed or not, with filters,
+  sorting and search through a controller on-screen keyboard.
+- **Game page** (A on any game) — play / resume / suspend / close, install with a
+  drive picker, live download progress, uninstall. Shows hours played, last played,
+  time to beat, achievements, size, ProtonDB rating, reviews and screenshots.
+- **Downloads step aside** — Steam downloads pause while you play or stream, and
+  resume afterwards (Settings → Downloads).
 - **Quick resume, made explicit** — launch or resume a game with one button.
   On resume it waits for the game's window to reappear and refocuses it (frozen
   windows drop out of `_NET_CLIENT_LIST`), so controller input lands in the game
@@ -43,7 +48,7 @@ Steam host.
 ## Architecture
 
 One [Electron](https://www.electronjs.org/) app, one fullscreen frameless
-window, three renderer screens (Library / Overlay / Debug). Plain ES modules and
+window, a handful of renderer screens. Plain ES modules and
 CSS — no framework, no bundler.
 
 - **The main process owns all truth.** A reconciler re-derives per-game state
@@ -65,10 +70,15 @@ main/       lifecycle.js  reconciler + game state machine (launch/suspend/resume
             procs.js      process-table + suspend-state snapshots
             x11.js        window queries + focus handoff (xprop/xdotool)
             sysmon.js     CPU/RAM/GPU/VRAM sampler
+            steam.js      Steam client bridge: library, install, uninstall, downloads
+            catalog.js    all-games list + game page data, cached on disk
+            download-policy.js  pause downloads while playing / streaming
+            timetobeat.js IGDB time to beat
             window.js control.js ipc.js config.js library.js logger.js
-renderer/   app.js + screens/ (library, overlay, debug) + components/ + input/
+renderer/   app.js + screens/ (library, all-games, game, overlay, settings, debug) + components/ + input/
 tools/      steam-library.py   Steam library + box-art bridge (reuses host script)
 bin/        launcher.sh  launcherctl
+host/       pause scripts + Steam library script (portable copies)
 test/       unit/*.test.js (node --test)  +  test-launcher-quick-resume.sh
 ```
 
@@ -78,8 +88,7 @@ test/       unit/*.test.js (node --test)  +  test-launcher-quick-resume.sh
 - **NVIDIA** GPU for the VRAM/GPU stats (`nvidia-smi`); degrades gracefully.
 - **Node 20+**, and Electron (installed via `npm install`).
 - **Steam** installed; games launched via `steam://rungameid/<appid>`.
-- The companion host scripts this launcher drives (from the parent project):
-  `suspend-game.sh`, `resume-game.sh`, `gamectl`, `sync-steam-apps.py`.
+- Python 3 with Pillow (box art), `pstree` and `xwininfo`.
 - User in the `input` group (for raw controller reads).
 
 ## Quick start
@@ -97,17 +106,45 @@ pressed" → OFF**.
 
 Full operations manual and host wiring: [`install/SETUP.md`](install/SETUP.md).
 
+## Steam access
+
+The full library, installs and uninstalls use Steam's own client interface through
+its debug port. The launcher starts Steam with
+`-cef-enable-debugging -devtools-port 9223`. If Steam was started another way, use
+**Settings → Downloads → Restart Steam**, or add those flags to your Steam shortcut.
+
+- The port listens on `127.0.0.1` only, but **any program running on the same PC can
+  control Steam through it**. Skip this feature on a shared machine.
+- This interface is private to Steam and can change with any Steam update. All of it
+  is in `main/steam.js`.
+- License agreements and CD keys are never accepted for you: Steam's window comes
+  forward instead.
+
+### Time to beat (optional)
+
+Uses [IGDB](https://api-docs.igdb.com/), which needs a free key: register an
+application at <https://dev.twitch.tv/console/apps>, then
+
+```bash
+cp secrets.example.json secrets.json && chmod 600 secrets.json   # gitignored
+```
+
+and fill in the client id and secret. HowLongToBeat is not used because its
+`robots.txt` prohibits automated access.
+
 ## CLI
 
 ```
 bin/launcherctl ping|status|frozen|resume-all|resync|show|hide|quit
 bin/launcherctl launch|play|suspend|resume|close|force-kill <appid>
+bin/launcherctl steam-status|all-games|details <appid>
+bin/launcherctl install|uninstall <appid>      # no confirmation
 ```
 
 ## Testing
 
 ```bash
-npm test                                              # 23 unit tests
+npm test                                              # unit tests
 ./test/test-launcher-quick-resume.sh <appidA> <appidB> # 30-assertion suite
 ```
 
@@ -118,17 +155,12 @@ original host script suite.
 
 ## Coupling & portability
 
-This launcher is currently coupled to one host:
-
-- Absolute paths `/home/nerio/moonlight` (companion scripts, box art) and
-  `/run/user/1000` (state files, control socket) are hard-coded in `main/util.js`
-  and the shell scripts.
-- It shells out to `suspend-game.sh` / `resume-game.sh` / `gamectl` /
-  `sync-steam-apps.py` from the parent Moonlight/Sunshine project, which are not
-  included here.
-
-To run it elsewhere you'd generalise those paths (a config block) and supply
-equivalent suspend/resume scripts. PRs welcome.
+- Host scripts are looked up in `$MOONLIGHT_HOME`, then `~/moonlight`, then the
+  bundled `host/`. The bundled copies cover pausing games and listing the library.
+- The Display and Audio settings call `display-mode.sh`, `window-layout.py` and
+  `audio/audio-output.sh`, which are specific to the original machine and not included.
+  Without them those two panes report an error; everything else works.
+- X is expected on `:0` with GDM's Xauthority; set `DISPLAY` / `XAUTHORITY` to change it.
 
 ## Documentation
 

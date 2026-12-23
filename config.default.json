@@ -14,5 +14,6 @@
     "closeGraceSec": 5,
     "termGraceSec": 4
   },
+  "steam": { "debugPort": 9223, "installFolder": null, "downloadPolicy": "playingOrStreaming" },
   "debug": { "verbose": false }
 }

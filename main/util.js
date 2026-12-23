@@ -1,10 +1,15 @@
 'use strict';
 // Shared helpers for main-process modules.
 const { execFile } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
-const RUN = '/run/user/1000';
-const HOME = '/home/nerio';
-const MOON = `${HOME}/moonlight`;
+const RUN = `/run/user/${process.getuid()}`;
+const HOME = os.homedir();
+// Host scripts: $MOONLIGHT_HOME, else ~/moonlight when it has them, else the copies in host/.
+const MOON = process.env.MOONLIGHT_HOME ||
+  (fs.existsSync(`${HOME}/moonlight/suspend-game.sh`) ? `${HOME}/moonlight` : path.join(__dirname, '..', 'host'));
 
 // Every child process gets the X env explicitly: the launcher may be started
 // from SSH during development where DISPLAY/XAUTHORITY are absent (CLAUDE.md §2.4).

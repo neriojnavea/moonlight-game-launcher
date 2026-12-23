@@ -4,12 +4,12 @@
 // sink while a stream is live, never offer VirtualSurround71 / sink-sunshine-*, fall back
 // when a chosen device is missing). Do not re-implement any of that here: one source of
 // truth, same as suspend/resume going through the host scripts.
-const { run, MOON } = require('./util');
+const { run, MOON, RUN } = require('./util');
 const { log } = require('./logger');
 
 const SCRIPT = `${MOON}/audio/audio-output.sh`;
 // Force the LOCAL PipeWire socket, never the ~/.zshrc Mac tunnel (host CLAUDE.md §2.3).
-const opts = { env: { ...process.env, PULSE_SERVER: 'unix:/run/user/1000/pulse/native' }, timeout: 15000 };
+const opts = { env: { ...process.env, PULSE_SERVER: `unix:${RUN}/pulse/native` }, timeout: 15000 };
 
 async function list() {
   const r = await run(SCRIPT, ['list', '--json'], opts);

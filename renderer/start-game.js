@@ -57,3 +57,30 @@ export async function startGame({ store, appid, name }) {
   else if (r && r.warning) toast(r.warning, 'info');
   return r || { ok: false };
 }
+
+// Confirm + hard close; shared by the rail and the game page.
+export async function closeGame(g) {
+  const choice = await confirmDialog({
+    title: `Close ${g.name}?`,
+    body: 'The game is force-closed immediately. Unsaved progress will be lost.',
+    buttons: [{ label: 'Close game', value: 'close', danger: true }, { label: 'Cancel', value: null }],
+  });
+  if (choice !== 'close') return;
+  toast(`Closing ${g.name}…`);
+  const r = await window.launcher.game.close({ appid: g.appid });
+  if (r && r.needsKill) {
+    const kill = await confirmDialog({
+      title: `${g.name} is not responding`,
+      body: 'It ignored the quit request and SIGTERM. Force kill? Unsaved progress WILL be lost.',
+      buttons: [{ label: 'Force kill', value: 'kill', danger: true }, { label: 'Leave it', value: null }],
+    });
+    if (kill === 'kill') {
+      await window.launcher.game.forceKill({ appid: g.appid });
+      toast(`${g.name} force-killed`, 'ok');
+    }
+  } else if (r && !r.ok) {
+    sfx.error(); toast(`Close failed: ${r.error}`, 'error');
+  } else {
+    toast(`${g.name} closed`, 'ok');
+  }
+}

@@ -1,20 +1,21 @@
 // Library screen: hero + horizontal card rail.
 import { badgeHtml, BUSY_STATES } from '../components/badge.js';
 import { toast } from '../components/toast.js';
-import { confirmDialog } from '../components/dialog.js';
 import { renderResMon } from '../components/resmon.js';
-import { startGame } from '../start-game.js';
+import { closeGame } from '../start-game.js';
+import { fileUrl } from '../catalog.mjs';
 import { sfx } from '../input/sfx.js';
 
 export class LibraryScreen {
-  constructor({ el, store }) {
+  constructor({ el, store, openGame, openAll }) {
+    Object.assign(this, { openGame, openAll });
     this.el = el;
     this.store = store;
     this.focused = 0;
     this.firstShow = true;
     this.el.innerHTML = `
       <div class="lib-top">
-        <div class="lib-brand">Library</div>
+        <div class="tabs"><span class="tab current">Library</span><span class="tab">All games</span></div>
         <div class="lib-status">
           <span class="resmon" id="lib-resmon"></span>
           <span class="lib-steam"></span>
@@ -63,7 +64,7 @@ export class LibraryScreen {
       card.className = 'card';
       card.dataset.appid = g.appid;
       const art = g.cover
-        ? `<img src="file://${g.cover}" alt="" draggable="false">`
+        ? `<img src="${fileUrl(g.cover)}" alt="" draggable="false">`
         : `<div class="card-fallback">${escapeHtml(g.name)}</div>`;
       card.innerHTML = `<div class="card-art">${art}</div><span class="badge-slot"></span>`;
       this.rail.appendChild(card);
@@ -119,7 +120,7 @@ export class LibraryScreen {
     this.hero.querySelector('.hero-title').textContent = g.name;
     const meta = this.hero.querySelector('.hero-meta');
     const sub = {
-      RUNNING: 'Running — press to jump back in',
+      RUNNING: 'Running',
       SUSPENDED: 'Suspended — resume exactly where you left off',
       FROZEN_EXTERN: 'Frozen outside the launcher',
       STALE: 'Stale state — game exited while parked',
@@ -147,10 +148,10 @@ export class LibraryScreen {
     const st = g ? this.gameState(g.appid).state : 'NOT_RUNNING';
     const gs = this.store.glyphs;
     const hints = [];
-    const verb = st === 'RUNNING' ? 'Back to game' : st === 'SUSPENDED' || st === 'FROZEN_EXTERN' ? 'Resume' : 'Play';
-    hints.push([gs.confirm, verb]);
+    hints.push([gs.confirm, 'Open']);
     if (st === 'RUNNING') hints.push([gs.alt, 'Suspend']);
     if (['RUNNING', 'SUSPENDED', 'FROZEN_EXTERN', 'STALE'].includes(st)) hints.push([gs.alt2, st === 'STALE' ? 'Clear' : 'Close']);
+    hints.push([{ text: 'RB', cls: 'wide' }, 'All games']);
     hints.push([gs.menu || { text: '≡', cls: '' }, 'Settings']);
     hints.push([{ text: '⧉+≡', cls: '' }, 'Debug']);
     this.el.querySelector('.hints').innerHTML = hints.map(([glyph, label]) =>
@@ -160,6 +161,7 @@ export class LibraryScreen {
   // ---- input ----
 
   async handleAction(action) {
+    if (action === 'rb') { await this.openAll(); return; }
     const games = this.games();
     if (!games.length) return;
     const g = games[this.focused];
@@ -173,7 +175,7 @@ export class LibraryScreen {
         break;
       case 'confirm': {
         sfx.confirm();
-        await startGame({ store: this.store, appid: g.appid, name: g.name });
+        await this.openGame(g.appid);
         break;
       }
       case 'alt': // suspend
@@ -190,36 +192,10 @@ export class LibraryScreen {
           await window.launcher.game.clearStale({ appid: g.appid });
           toast('Stale state cleared', 'ok');
         } else if (['RUNNING', 'SUSPENDED', 'FROZEN_EXTERN'].includes(st.state)) {
-          await this.closeFlow(g);
+          await closeGame(g);
         }
         break;
       default: break;
-    }
-  }
-
-  async closeFlow(g) {
-    const choice = await confirmDialog({
-      title: `Close ${g.name}?`,
-      body: 'The game is force-closed immediately. Unsaved progress will be lost.',
-      buttons: [{ label: 'Close game', value: 'close', danger: true }, { label: 'Cancel', value: null }],
-    });
-    if (choice !== 'close') return;
-    toast(`Closing ${g.name}…`);
-    const r = await window.launcher.game.close({ appid: g.appid });
-    if (r && r.needsKill) {
-      const kill = await confirmDialog({
-        title: `${g.name} is not responding`,
-        body: 'It ignored the quit request and SIGTERM. Force kill? Unsaved progress WILL be lost.',
-        buttons: [{ label: 'Force kill', value: 'kill', danger: true }, { label: 'Leave it', value: null }],
-      });
-      if (kill === 'kill') {
-        await window.launcher.game.forceKill({ appid: g.appid });
-        toast(`${g.name} force-killed`, 'ok');
-      }
-    } else if (r && !r.ok) {
-      sfx.error(); toast(`Close failed: ${r.error}`, 'error');
-    } else {
-      toast(`${g.name} closed`, 'ok');
     }
   }
 }

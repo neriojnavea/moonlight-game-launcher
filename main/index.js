@@ -5,11 +5,15 @@ const config = require('./config');
 const { log } = require('./logger');
 const { Library } = require('./library');
 const { Lifecycle } = require('./lifecycle');
+const { Steam } = require('./steam');
+const { Catalog } = require('./catalog');
+const { DownloadPolicy } = require('./download-policy');
+const display = require('./display');
 const { LauncherWindow } = require('./window');
 const { EvdevReader } = require('./evdev');
 const { SysMon } = require('./sysmon');
 const { startControl, SOCK } = require('./control');
-const { registerIpc } = require('./ipc');
+const { registerIpc, showSteamPrompt } = require('./ipc');
 const net = require('net');
 const { shouldShowAfterExit, DropLog } = require('./focus-policy');
 
@@ -30,7 +34,9 @@ if (!gotLock) {
 function main() {
   config.load();
   const library = new Library();
-  const lifecycle = new Lifecycle({ config, library });
+  const steam = new Steam({ config });
+  const catalog = new Catalog({ steam });
+  const lifecycle = new Lifecycle({ config, library, steam });
   const win = new LauncherWindow();
   const evdev = new EvdevReader({ debounceMs: config.get().guideButton.debounceMs });
   const sysmon = new SysMon({ intervalMs: 2000 });
@@ -40,13 +46,19 @@ function main() {
   app.whenReady().then(async () => {
     log('main', `launcher starting, pid ${process.pid}, electron ${process.versions.electron}`);
     win.create();
-    registerIpc({ lifecycle, library, window: win, config, evdev, sysmon, app });
-    startControl({ lifecycle, library, window: win, app });
+    const downloads = new DownloadPolicy({
+      config, steam, lifecycle, isStreaming: display.streaming, onUpdate: (d) => win.send('steam:downloads', d),
+    });
+    registerIpc({ lifecycle, library, window: win, config, evdev, sysmon, app, steam, catalog, downloads });
+    startControl({ lifecycle, library, window: win, app, steam, catalog, downloads });
+    app.on('before-quit', () => downloads.stop());
 
     // First reconcile before UI shows state: parked games from a previous
     // run appear with SUSPENDED/STALE badges immediately (crash-safe design).
     await lifecycle.reconcile().catch((e) => log('main', 'initial reconcile:', e.message));
     lifecycle.start();
+    downloads.start();
+    library.on('updated', () => { if (lifecycle.steam.running) catalog.refresh(); });
     library.refresh({ art: true });
     library.watchSteamApps();
     evdev.start();
@@ -59,6 +71,7 @@ function main() {
 
     lifecycle.on('hide-launcher', () => win.hide());
     lifecycle.on('show-launcher', () => win.showLibrary());
+    lifecycle.on('steam-prompt', () => showSteamPrompt(win).catch((e) => log('main', 'steam prompt:', e.message)));
 
     // A game quit/crashed on its own → bring the launcher back (hidden or buried).
     lifecycle.on('game-exited', ({ exited, anyRunning }) => {

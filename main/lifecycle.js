@@ -18,10 +18,11 @@ const fs = require('fs');
 const { RUN } = require('./util');
 
 class Lifecycle extends EventEmitter {
-  constructor({ config, library }) {
+  constructor({ config, library, steam }) {
     super();
     this.config = config;
     this.library = library;
+    this.steamClient = steam;
     this.derived = new Map();   // key -> {state, alive, condition, warning, wid?, hasWindow?}
     this.leases = new Map();    // appid -> transient op state (LAUNCHING/SUSPENDING/...)
     this.orphans = new Map();   // appid -> Set(pids) surviving a failed close
@@ -222,16 +223,24 @@ class Lifecycle extends EventEmitter {
         if (procs.readSteamPidFile() !== null) await susp.resumeScript(appid);
 
         log('lifecycle', `steam rungameid ${appid}`);
-        const child = spawn('setsid', ['steam', `steam://rungameid/${appid}`],
+        // Cold start only: a running client ignores these flags.
+        const flags = (await procs.steamRunning()) ? [] : this.steamClient.flags();
+        const child = spawn('setsid', ['steam', ...flags, `steam://rungameid/${appid}`],
           { env: XENV, detached: true, stdio: 'ignore' });
         child.unref();
 
         // Phase 1: wait for the AppId= process tree.
         const procDeadline = Date.now() + cfg.timeouts.launchProcSec * 1000;
-        let roots = null;
+        let roots = null, polls = 0, waiting = 0, prompted = false;
         while (Date.now() < procDeadline) {
           const map = await procs.appIdRoots();
           if (map.has(appid)) { roots = map.get(appid); break; }
+          // Steam's own dialogs open BEHIND the launcher: bring one forward if it
+          // stays up for two checks (many resolve by themselves).
+          if (!prompted && ++polls % 4 === 0) {
+            waiting = (await this.steamClient.launchNeedsUser(appid).catch(() => false)) ? waiting + 1 : 0;
+            if (waiting >= 2) { prompted = true; log('lifecycle', `launch ${appid}: Steam is waiting for the user`); this.emit('steam-prompt'); }
+          }
           await sleep(500);
         }
         if (!roots) throw new Error(`game process did not appear within ${cfg.timeouts.launchProcSec}s`);
@@ -288,6 +297,9 @@ class Lifecycle extends EventEmitter {
 
   // Shared inner: run script then verify the tree is actually frozen.
   async _suspendVerified(appid, cfg) {
+    // Without a live tree suspend-game.sh falls back to the FOCUSED window and would
+    // freeze an unrelated app (seen 2026-12-23: a Steam dialog).
+    if (!(await procs.appIdRoots()).has(appid)) throw new Error('game is not running');
     await susp.suspendScript(appid);
     const deadline = Date.now() + cfg.timeouts.suspendVerifySec * 1000;
     while (Date.now() < deadline) {
@@ -403,6 +415,9 @@ class Lifecycle extends EventEmitter {
         return { ok: false, error: 'some processes would not die' };
       }
     }
+    // Parked pids outside the tree (key "focused", dead wrapper): never drop their
+    // state file while they are still frozen.
+    for (const p of procs.readPidFiles().get(appid) || []) { try { process.kill(p, 'SIGCONT'); } catch { /* gone */ } }
     this.orphans.delete(appid);
     this._cleanupStateFiles(appid);
     if (this.currentGame === appid) this.currentGame = null;

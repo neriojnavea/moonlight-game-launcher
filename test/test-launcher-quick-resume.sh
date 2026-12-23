@@ -6,9 +6,9 @@
 # Requires TWO Steam games running AND the launcher running. Usage:
 #   ./test-launcher-quick-resume.sh <appidA> <appidB>
 # Always ends by resuming everything.
-export DISPLAY=:0 XAUTHORITY=/run/user/1000/gdm/Xauthority
-CTL=/home/nerio/moonlight/launcher/bin/launcherctl
-RUN=/run/user/1000
+export DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-/run/user/$(id -u)/gdm/Xauthority}"
+CTL="$(dirname "$(readlink -f "$0")")/../bin/launcherctl"
+RUN=/run/user/$(id -u)
 A=${1:?need appid A}; B=${2:?need appid B}
 pass=0; fail=0
 g=$'\033[32m'; r=$'\033[31m'; b=$'\033[1m'; z=$'\033[0m'

@@ -18,7 +18,10 @@
 ## Daily driving
 
 - **Connect to Desktop** in Moonlight → the launcher is what you land in.
-- **A / Cross** = play (smart: launches, resumes, or refocuses as appropriate).
+- **A / Cross** = open the game's page (Play / Resume / Close / Uninstall, stats).
+- **RB / LB** = switch between Library and All games. In All games: **Y** search
+  (on-screen keyboard), **X** sort, up from the first row = filters.
+- **Settings → Downloads** = default install drive, when downloads pause, Steam status.
 - **Single-game mode (default ON, `singleGameMode`):** only one game runs at a
   time. Starting a *different* game while one is open (running OR suspended)
   pops a confirm — on OK the other game is **hard-closed** before the new one

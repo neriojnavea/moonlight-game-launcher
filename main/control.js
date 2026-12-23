@@ -8,10 +8,11 @@ const { RUN } = require('./util');
 const { log } = require('./logger');
 const audio = require('./audio');
 const display = require('./display');
+const { uninstallGame } = require('./ipc');
 
 const SOCK = `${RUN}/launcher.sock`;
 
-function startControl({ lifecycle, library, window: win, app }) {
+function startControl({ lifecycle, library, window: win, app, steam, catalog, downloads }) {
   try { fs.rmSync(SOCK, { force: true }); } catch { /* ok */ }
 
   const server = net.createServer((conn) => {
@@ -67,6 +68,12 @@ function startControl({ lifecycle, library, window: win, app }) {
         require('fs').writeFileSync(p, img.toPNG());
         return { ok: true, path: p };
       }
+      case 'steam-status': return { ok: true, status: await steam.status(), downloads: downloads.last };
+      case 'all-games': { const s = await catalog.snapshot(); return { ok: true, ...s }; }
+      case 'details': return requireApp(appid, async () => ({ ok: true, ...(await catalog.details(appid)) }));
+      case 'install': return requireApp(appid, async () => { const r = await steam.install(appid, req.folder); catalog.refresh(); return r; });
+      case 'uninstall': return requireApp(appid, () => uninstallGame({ lifecycle, steam, catalog }, appid));
+      case 'press': win.send('pad:action', String(req.action || appid)); return { ok: true };   // UI tests without a pad
       case 'arrange-windows': return display.arrangeWindows();
       case 'display-status': return display.status();
       case 'audio-list': return audio.list();

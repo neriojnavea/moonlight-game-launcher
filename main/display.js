@@ -6,7 +6,7 @@ const { log } = require('./logger');
 
 const DM = `${MOON}/display-mode.sh`;
 const AUDIO = `${MOON}/audio/audio-output.sh`;
-const PULSE = { env: { ...process.env, PULSE_SERVER: 'unix:/run/user/1000/pulse/native' }, timeout: 15000 };
+const PULSE = { env: { ...process.env, PULSE_SERVER: `unix:${RUN}/pulse/native` }, timeout: 15000 };
 
 // "local   HDMI-0 3840x2160 60.00Hz" | "stream  DP-0 2868x1320 120.00Hz" | "NONE ..."
 function parseStatus(line) {
@@ -49,4 +49,4 @@ async function switchLocal() {
   return { ok: true, ...s };
 }
 
-module.exports = { status, switchLocal, arrangeWindows, parseStatus, AUDIO };
+module.exports = { streaming, status, switchLocal, arrangeWindows, parseStatus, AUDIO };
