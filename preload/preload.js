@@ -43,6 +43,16 @@ contextBridge.exposeInMainWorld('launcher', {
     onAction: on('pad:action'),
     onDirs: on('pad:dirs'),
     onBrand: on('pad:brand'),
+    onResync: on('pad:resync'),
+  },
+  audio: {
+    list: invoke('audio:list'),
+    set: invoke('audio:set'),
+    volume: invoke('audio:volume'),
+  },
+  display: {
+    status: invoke('display:status'),
+    switchLocal: invoke('display:switchLocal'),
   },
   sys: {
     stats: invoke('sys:stats'),

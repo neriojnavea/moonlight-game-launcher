@@ -47,6 +47,7 @@ export class DebugScreen {
           <div class="dbg-actions">
             <div class="dbg-action" data-act="resumeAll">Resume all frozen games<span class="sub">gamectl resume-all — the rescue hatch</span></div>
             <div class="dbg-action" data-act="resyncLibrary">Resync Steam library<span class="sub">re-enumerate installed games and fetch missing box art</span></div>
+            <div class="dbg-action" data-act="arrangeWindows">Arrange windows<span class="sub">bring off-screen or oversized windows back inside the screen</span></div>
             <div class="dbg-action" data-act="restartLauncher">Restart launcher<span class="sub">full relaunch; games and parked state are untouched</span></div>
             <div class="dbg-action" data-act="quitLauncher">Quit launcher<span class="sub">exit the launcher; games keep running. Restart it from the desktop icon or the Sunshine app list</span></div>
           </div>
@@ -210,7 +211,7 @@ export class DebugScreen {
         toast(`Running ${act}…`);
         const r = await window.launcher.debug.action({ action: act });
         if (r && r.ok === false) { sfx.error(); toast(`${act} failed: ${r.error}`, 'error'); }
-        else toast(`${act} done`, 'ok');
+        else toast(r?.message || `${act} done`, 'ok');
         break;
       }
       default: break;

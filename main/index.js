@@ -11,6 +11,7 @@ const { SysMon } = require('./sysmon');
 const { startControl, SOCK } = require('./control');
 const { registerIpc } = require('./ipc');
 const net = require('net');
+const { shouldShowAfterExit, DropLog } = require('./focus-policy');
 
 // Second instance (e.g. the Sunshine "Game Launcher" entry) → tell the
 // running one to show itself, then exit.
@@ -59,6 +60,13 @@ function main() {
     lifecycle.on('hide-launcher', () => win.hide());
     lifecycle.on('show-launcher', () => win.showLibrary());
 
+    // A game quit/crashed on its own → bring the launcher back (hidden or buried).
+    lifecycle.on('game-exited', ({ exited, anyRunning }) => {
+      if (!shouldShowAfterExit({ exited, anyRunning, mode: win.mode })) return;
+      if (win.mode === 'library' && win.isVisible()) win.reassertFocus('game exited');
+      else win.showLibrary();
+    });
+
     // ---- Guide/Home button routing ----
     let guideBusy = false;
     evdev.on('guide', async () => {
@@ -103,8 +111,19 @@ function main() {
 
     // Controller navigation: evdev → renderer (only while we're on screen —
     // gameplay input must not drive a hidden launcher).
-    evdev.on('action', (action) => { if (win.isVisible()) win.send('pad:action', action); });
-    evdev.on('dirs', (dirs) => { if (win.isVisible()) win.send('pad:dirs', dirs); });
+    // Every drop is logged (rate-limited) so a "dead controller" report has evidence.
+    const drops = new DropLog({ log: (m) => log('input', m) });
+    const hiddenDetail = () => `win.mode=${win.mode}, mapped=${win.isVisible()}`;
+    evdev.on('action', (action) => {
+      if (win.isVisible()) win.send('pad:action', action);
+      else drops.drop('window not visible', `action=${action}, ${hiddenDetail()}`);
+    });
+    evdev.on('dirs', (dirs) => {
+      if (win.isVisible()) win.send('pad:dirs', dirs);
+      else drops.drop('window not visible', `dirs, ${hiddenDetail()}`);
+    });
+    // A pad (re)appeared: reset the renderer's held-direction/enabled state.
+    evdev.on('pad-open', () => { if (win.isVisible()) win.send('pad:resync'); });
     evdev.on('brand', (brand) => win.send('pad:brand', brand));
 
     config.onChange((c) => {

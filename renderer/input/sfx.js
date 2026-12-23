@@ -26,7 +26,15 @@ function blip(freq, dur, type = 'sine', gainPeak = 0.06) {
   } catch { /* audio unavailable — never break UI */ }
 }
 
+// Volume feedback tick: ALWAYS plays (even with UI sounds off): it is how you hear the new
+// level. Launcher audio goes through VirtualSurround71 -> HRTF -> the output device, so the tick
+// is heard at exactly the level games will be.
+function tick() {
+  const was = enabled; enabled = true; blip(1320, 0.045, 'sine', 0.05); enabled = was;
+}
+
 export const sfx = {
+  tick,
   move: () => blip(880, 0.07, 'sine', 0.035),
   confirm: () => { blip(660, 0.09, 'sine', 0.05); setTimeout(() => blip(990, 0.12, 'sine', 0.05), 60); },
   cancel: () => blip(330, 0.1, 'sine', 0.045),

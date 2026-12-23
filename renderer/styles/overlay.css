@@ -95,3 +95,5 @@
 .mini-name {
   font-size: clamp(13px, 1.1vw, 21px); font-weight: 600; min-height: 1.5em;
 }
+.ov-item.ov-vol { gap: 1.1vw; }
+.ov-item.ov-vol .vol-bar { width: 9vw; }

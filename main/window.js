@@ -6,6 +6,7 @@ const { BrowserWindow, screen } = require('electron');
 const path = require('path');
 const x11 = require('./x11');
 const { log } = require('./logger');
+const { shouldReactivateOnRefit } = require('./focus-policy');
 
 class LauncherWindow {
   constructor() {
@@ -26,6 +27,7 @@ class LauncherWindow {
         preload: path.join(__dirname, '..', 'preload', 'preload.js'),
         contextIsolation: true,
         sandbox: true,
+        backgroundThrottling: false, // never let Chromium pause timers/input when occluded
       },
     });
     this.win.setMenuBarVisibility(false);
@@ -63,15 +65,24 @@ class LauncherWindow {
     // re-assert fullscreen bounds; the renderer relayouts on its resize event.
     const refit = () => {
       if (!this.win || this.win.isDestroyed()) return;
-      const b = screen.getPrimaryDisplay().bounds;
-      log('window', `display change → refit ${b.width}x${b.height}`);
-      this.win.setBounds(b);
-      this.win.setFullScreen(true);
+      // setFullScreen(true) MAPS a hidden window: the launcher would cover the
+      // game while mode stays 'hidden' (renderer paused → dead controller).
+      // Leave it alone; showLibrary/showOverlay fit it when it comes back.
+      if (this.mode === 'hidden') return;
+      this.fit();
+      this.reassertFocus('display change');
     };
     screen.on('display-metrics-changed', refit);
     screen.on('display-added', refit);
     screen.on('display-removed', refit);
     return this.win;
+  }
+
+  fit() {
+    const b = screen.getPrimaryDisplay().bounds;
+    log('window', `refit ${b.width}x${b.height}`);
+    this.win.setBounds(b);
+    this.win.setFullScreen(true);
   }
 
   send(channel, payload) {
@@ -83,10 +94,24 @@ class LauncherWindow {
     else this.win.focus();
   }
 
+  // The display refit (every client connect) changes the screen under us and
+  // another window can end up in front. Re-activate, debounced — a connect
+  // fires several metrics events in a row.
+  reassertFocus(reason) {
+    if (!shouldReactivateOnRefit({ mode: this.mode, visible: this.isVisible() })) return;
+    clearTimeout(this.refocusTimer);
+    this.refocusTimer = setTimeout(() => {
+      if (!shouldReactivateOnRefit({ mode: this.mode, visible: this.isVisible() })) return;
+      log('window', `re-activating launcher (${reason})`);
+      this.activateSelf();
+    }, 400);
+  }
+
   showLibrary() {
     this.mode = 'library';
     this.win.setAlwaysOnTop(false);
     this.win.show();
+    this.fit();
     this.send('visibility', { visible: true, mode: 'library' });
     this.activateSelf();
   }
@@ -95,6 +120,7 @@ class LauncherWindow {
   showOverlay(appid) {
     this.mode = 'overlay';
     this.win.show();
+    this.fit();
     this.win.setAlwaysOnTop(true, 'screen-saver');
     this.win.moveTop();
     this.send('visibility', { visible: true, mode: 'overlay', appid });

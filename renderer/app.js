@@ -3,9 +3,11 @@ import { InputManager } from './input/gamepad.js';
 import { glyphSet } from './input/brand.mjs';
 import { setSfxEnabled } from './input/sfx.js';
 import { dialogOpen, dialogHandle } from './components/dialog.js';
+import { dropReason } from './input/gate.mjs';
 import { LibraryScreen } from './screens/library.js';
 import { OverlayScreen } from './screens/overlay.js';
 import { DebugScreen } from './screens/debug.js';
+import { SettingsScreen } from './screens/settings.js';
 
 const store = {
   library: { games: [] },
@@ -23,6 +25,11 @@ const screens = {
   library: new LibraryScreen({ el: document.getElementById('screen-library'), store }),
   overlay: new OverlayScreen({ el: document.getElementById('screen-overlay'), store }),
   debug: new DebugScreen({ el: document.getElementById('screen-debug'), store }),
+  settings: new SettingsScreen({
+    el: document.getElementById('screen-settings'), store,
+    openDebug: () => switchScreen('debug'),          // Debug's B returns to Settings (prevScreen)
+    close: () => switchScreen('library'),
+  }),
 };
 
 // ---- ambient background (cross-fading pair of layers) ----
@@ -59,26 +66,42 @@ async function switchScreen(name, arg) {
   }
   if (name === 'overlay') screens.overlay.enter(arg);
   if (name === 'debug') await screens.debug.enter();
+  if (name === 'settings') await screens.settings.enter();
   if (name === 'library') screens.library.update();
   refreshAmbient();
 }
 
 // ---- input routing ----
+// 'menu' (Start) is deferred 250 ms: the Debug chord is View+Start, and pressing Start
+// first would otherwise open the audio picker mid-chord. A 'debug' within the window cancels it.
+let pendingMenu = null;
 input.onAction(async (action) => {
-  if (document.hidden) return;
+  if (action === 'menu' && !dialogOpen()) {
+    clearTimeout(pendingMenu);
+    pendingMenu = setTimeout(() => { pendingMenu = null; routeAction('menu'); }, 250);
+    return;
+  }
+  if (action === 'debug' && pendingMenu) { clearTimeout(pendingMenu); pendingMenu = null; }
+  await routeAction(action);
+});
+
+async function routeAction(action) {
+  const why = dropReason({ paused: document.body.classList.contains('paused') });
+  if (why) { console.warn(`action '${action}' dropped: ${why}`); return; }
   if (dialogOpen()) { dialogHandle(action); return; }
   if (action === 'debug') {
     if (store.screen === 'debug') await switchScreen(store.prevScreen === 'debug' ? 'library' : store.prevScreen);
     else await switchScreen('debug');
     return;
   }
+  if (action === 'menu' && store.screen === 'library') { await switchScreen('settings'); return; }
   if (store.screen === 'debug' && action === 'cancel') {
     await switchScreen(store.prevScreen === 'debug' ? 'library' : store.prevScreen);
     return;
   }
   await screens[store.screen].handleAction(action);
   if (store.screen === 'library') refreshAmbient();
-});
+}
 
 input.onBrand((brand) => {
   store.glyphs = glyphSet(brand);
@@ -91,6 +114,7 @@ input.onBrand((brand) => {
 window.launcher.input.onAction((action) => input.feedAction(action));
 window.launcher.input.onDirs((dirs) => input.feedDirs(dirs));
 window.launcher.input.onBrand((brand) => input.setDetectedBrand(brand));
+window.launcher.input.onResync(() => { input.stop(); input.start(); });
 
 // ---- main-process events ----
 window.launcher.nav.onVisibility(async ({ visible, mode, appid }) => {

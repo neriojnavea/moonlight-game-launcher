@@ -10,6 +10,7 @@ const { spawn } = require('child_process');
 const procs = require('./procs');
 const x11 = require('./x11');
 const { STATES, deriveStates } = require('./derive');
+const { ExitTracker } = require('./focus-policy');
 const susp = require('./suspender');
 const { XENV, sleep } = require('./util');
 const { log } = require('./logger');
@@ -30,6 +31,7 @@ class Lifecycle extends EventEmitter {
     this.timer = null;
     this.tickMs = config.get().poll.visibleMs;
     this.reconciling = false;
+    this.exitTracker = new ExitTracker();
   }
 
   // ---- reconciler -----------------------------------------------------------
@@ -83,6 +85,14 @@ class Lifecycle extends EventEmitter {
         const info = derived.get(appid) || { alive: 0, condition: 'GONE' };
         info.state = leaseState;
         derived.set(appid, info);
+      }
+
+      // A game that quit/crashed by itself: nobody re-shows the launcher
+      // (only launcher-driven close/force-kill did) → tell main.
+      const { exited, anyRunning } = this.exitTracker.update(derived, this.leases);
+      if (exited.length) {
+        log('lifecycle', `game exited on its own: ${exited.join(',')} (others running: ${anyRunning})`);
+        this.emit('game-exited', { exited, anyRunning });
       }
 
       this.steam = {

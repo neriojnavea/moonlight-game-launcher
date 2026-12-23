@@ -7,6 +7,9 @@
 //   ping | status | frozen | resume-all | resync | show | hide | quit
 //   launch <appid> | play <appid> | suspend [appid] | resume [appid]
 //   close <appid> | force-kill <appid> | clear-stale <key>
+//   audio-list | audio-set <auto|SINK>   (local audio output picker)
+//   arrange-windows                      (bring off-screen windows back)
+//   volume [get|up|down|mute]            (current local output device volume)
 const net = require('net');
 
 const SOCK = '/run/user/1000/launcher.sock';

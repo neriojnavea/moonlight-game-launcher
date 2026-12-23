@@ -151,6 +151,7 @@ export class LibraryScreen {
     hints.push([gs.confirm, verb]);
     if (st === 'RUNNING') hints.push([gs.alt, 'Suspend']);
     if (['RUNNING', 'SUSPENDED', 'FROZEN_EXTERN', 'STALE'].includes(st)) hints.push([gs.alt2, st === 'STALE' ? 'Clear' : 'Close']);
+    hints.push([gs.menu || { text: '≡', cls: '' }, 'Settings']);
     hints.push([{ text: '⧉+≡', cls: '' }, 'Debug']);
     this.el.querySelector('.hints').innerHTML = hints.map(([glyph, label]) =>
       `<span class="hint"><span class="glyph ${glyph.cls}">${glyph.text}</span>${label}</span>`).join('');

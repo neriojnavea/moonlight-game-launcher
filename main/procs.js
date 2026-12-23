@@ -20,7 +20,9 @@ async function appIdRoots() {
 
 // Full descendant pid set of one root, same technique as suspend-game.sh tree_of().
 async function treeOf(pid) {
-  const { stdout } = await run('pstree', ['-p', String(pid)]);
+  // -l is load-bearing: without it pstree truncates at 132 cols and splits pids
+  // at the break; a fragment once matched an Xorg thread id and froze the X server.
+  const { stdout } = await run('pstree', ['-l', '-p', String(pid)]);
   const pids = new Set();
   for (const m of stdout.matchAll(/\((\d+)\)/g)) pids.add(Number(m[1]));
   return pids;

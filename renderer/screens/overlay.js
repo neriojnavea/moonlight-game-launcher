@@ -5,11 +5,15 @@ import { confirmDialog } from '../components/dialog.js';
 import { renderResMon } from '../components/resmon.js';
 import { startGame } from '../start-game.js';
 import { sfx } from '../input/sfx.js';
+import { openAudioPicker } from '../components/audio-picker.js';
+import { getVolume, volumeHtml, volumeCmdFor, changeVolume } from '../components/volume.js';
 
 const MENU = [
   { id: 'return', icon: '▶', label: 'Return to game' },
   { id: 'suspend', icon: '⏸', label: 'Suspend & go to Library' },
   { id: 'switch', icon: '⇄', label: 'Switch to…' },
+  { id: 'audio', icon: '🎧', label: 'Audio output' },
+  { id: 'volume', icon: '', label: 'Volume' },   // inline: ◀ ▶ adjust, A mute (rendered by components/volume.js)
   { id: 'close', icon: '✕', label: 'Close game', danger: true },
 ];
 
@@ -21,6 +25,7 @@ export class OverlayScreen {
     this.focused = 0;
     this.switchOpen = false;
     this.switchFocused = 0;
+    this.vol = null;
     this.el.innerHTML = `
       <div class="ov-art"></div>
       <div class="ov-grad"></div>
@@ -49,6 +54,7 @@ export class OverlayScreen {
     this.switchOpen = false;
     sfx.open();
     this.render();
+    getVolume().then((v) => { this.vol = v; if (this.appid === appid) this.render(); });
     const panel = this.el.querySelector('.ov-panel');
     panel.classList.remove('shown');
     void panel.offsetWidth;
@@ -70,7 +76,10 @@ export class OverlayScreen {
       el.className = 'ov-item' + (item.danger ? ' danger' : '');
       if (item.id === 'switch' && !this.otherGames().length) el.classList.add('disabled');
       el.classList.toggle('focused', !this.switchOpen && i === this.focused);
-      el.innerHTML = `<span class="ov-icon">${item.icon}</span><span>${item.label}</span>`;
+      el.innerHTML = item.id === 'volume'
+        ? volumeHtml(this.vol)
+        : `<span class="ov-icon">${item.icon}</span><span>${item.label}</span>`;
+      if (item.id === 'volume') el.classList.add('ov-vol');
       menuEl.appendChild(el);
     });
 
@@ -104,13 +113,20 @@ export class OverlayScreen {
     const gs = this.store.glyphs;
     const hints = this.switchOpen
       ? [[gs.confirm, 'Switch'], [gs.cancel, 'Back']]
-      : [[gs.confirm, 'Select'], [gs.cancel, 'Return to game'], [gs.home, 'Return to game']];
+      : MENU[this.focused] && MENU[this.focused].id === 'volume'
+        ? [[{ text: '◀ ▶', cls: '' }, 'Adjust'], [gs.confirm, this.vol && this.vol.muted ? 'Unmute' : 'Mute'], [gs.cancel, 'Return to game']]
+        : [[gs.confirm, 'Select'], [gs.cancel, 'Return to game'], [gs.home, 'Return to game']];
     this.el.querySelector('.hints').innerHTML = hints.map(([glyph, label]) =>
       `<span class="hint"><span class="glyph ${glyph.cls}">${glyph.text}</span>${label}</span>`).join('');
   }
 
   async handleAction(action) {
     if (this.switchOpen) return this.handleSwitchAction(action);
+    if (MENU[this.focused].id === 'volume' && volumeCmdFor(action)) {
+      this.vol = await changeVolume(volumeCmdFor(action), this.vol);
+      this.render();
+      return;
+    }
     switch (action) {
       case 'up':
         this.focused = (this.focused + MENU.length - 1) % MENU.length;
@@ -174,6 +190,11 @@ export class OverlayScreen {
         sfx.confirm();
         this.switchOpen = true;
         this.switchFocused = 0;
+        this.render();
+        break;
+      case 'audio':
+        sfx.confirm();
+        await openAudioPicker();
         this.render();
         break;
       case 'close': {

@@ -146,6 +146,7 @@ class EvdevReader extends EventEmitter {
       return;
     }
     log('evdev', `reading ${path} (${pad.name})`);
+    this.emit('pad-open', pad);
     this.pads.set(pad.event, {
       info: pad,
       brand: padmap.vendorToBrand(pad.vendor),

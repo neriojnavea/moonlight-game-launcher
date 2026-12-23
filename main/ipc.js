@@ -4,6 +4,8 @@ const { ipcMain } = require('electron');
 const fs = require('fs');
 const logger = require('./logger');
 const { RUN, HOME } = require('./util');
+const audio = require('./audio');
+const display = require('./display');
 
 const LOG_FILES = {
   launcher: logger.LOG_PATH,
@@ -48,6 +50,13 @@ function registerIpc({ lifecycle, library, window: win, config, evdev, sysmon, a
   // ---- config ----
   ipcMain.handle('config:get', () => config.get());
   ipcMain.handle('config:set', (_e, patch) => config.set(patch));
+
+  // ---- local audio output (host audio-output.sh owns the rules) ----
+  ipcMain.handle('audio:list', () => audio.list());
+  ipcMain.handle('audio:set', (_e, { id }) => audio.set(id));
+  ipcMain.handle('audio:volume', (_e, { cmd, level } = {}) => audio.volume(cmd, level));
+  ipcMain.handle('display:status', () => display.status());
+  ipcMain.handle('display:switchLocal', () => display.switchLocal());
 
   // ---- system resource stats ----
   ipcMain.handle('sys:stats', () => sysmon.latest());
@@ -126,6 +135,7 @@ function registerIpc({ lifecycle, library, window: win, config, evdev, sysmon, a
   ipcMain.handle('debug:action', async (_e, { action, appid }) => {
     switch (action) {
       case 'resumeAll': return lifecycle.resumeAll();
+      case 'arrangeWindows': return display.arrangeWindows();
       case 'resyncLibrary': return library.refresh({ art: true });
       case 'clearStale': return lifecycle.clearStale(appid);
       case 'restartLauncher': app.relaunch(); app.quit(); return { ok: true };

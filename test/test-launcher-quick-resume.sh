@@ -15,7 +15,7 @@ g=$'\033[32m'; r=$'\033[31m'; b=$'\033[1m'; z=$'\033[0m'
 
 "$CTL" ping >/dev/null || { echo "launcher not running — start it first"; exit 2; }
 
-tree_of(){ pstree -p "$1" 2>/dev/null | grep -oP '\(\K[0-9]+'; }
+tree_of(){ pstree -lp "$1" 2>/dev/null | grep -oP '\(\K[0-9]+'; }  # -l: no 132-col truncation (splits pids)
 
 gstate(){ # RUNNING / FROZEN / MIXED / GONE for an appid
   local id=$1 root pids t=0 s=0 st

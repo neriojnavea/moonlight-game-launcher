@@ -36,7 +36,10 @@ scripts (`~/moonlight/suspend-game.sh`, `resume-game.sh`, `gamectl`,
    every cmdline while the Wine tree lives on. Re-grepping mid-close reads
    that as "game exited" (this stranded ANNO once — window gone, music still
    playing). Capture the tree once (`procs.appIdTrees()`), then track those
-   pids via `/proc/<pid>/stat` (`procs.procStatesSync`).
+   pids via `/proc/<pid>/stat` (`procs.procStatesSync`). `pstree` must be run
+   with `-l` (as `procs.treeOf` and the host scripts now do): without it,
+   output truncates at 132 cols and splits pids — a fragment once matched an
+   Xorg thread id and a suspend froze the X server (2026-07-25).
 3. **Kill/close order:** SIGCONT first (a SIGSTOPped process can't be reaped —
    without CONT a frozen game lingers), then signal **children first** so
    parents don't respawn them. `lifecycle._hardKill()` is the single shared
@@ -87,7 +90,12 @@ scripts (`~/moonlight/suspend-game.sh`, `resume-game.sh`, `gamectl`,
   VRAM (measured; the driver reclaims only under pressure and not reliably
   fast), and stacked games on the 8 GB card starve Sunshine's encoder →
   `vkAllocateMemory`/CUDA OOM → Moonlight reports "timeout" on connect. This
-  actually happened (Lies of P held 5.5 GB parked). Enforced in
+  actually happened (Lies of P held 5.5 GB parked). Worse (2026-07-25): a
+  connect that OOMs against a parked game can make the driver evict the
+  frozen game's VRAM — the game then **crashes the moment it is resumed**
+  (dead GPU context). A parked session is NOT guaranteed to survive a
+  VRAM-starved connect; resume or close the parked game before reconnecting
+  if the card is nearly full. Enforced in
   `lifecycle.launch()` (belt) with the confirm in `renderer/start-game.js`
   (suspenders), so CLI launches are covered too. When OFF, the old Xbox-style
   `autoSuspendOnSwitch` applies.
@@ -117,6 +125,13 @@ scripts (`~/moonlight/suspend-game.sh`, `resume-game.sh`, `gamectl`,
   `xdotool windowactivate` — `win.focus()` alone is not trusted against xfwm4.
 - Overlay = the SAME window shown always-on-top; it re-asserts focus ~450ms
   after opening because Steam may react to the same Guide press.
+- **GPU cost scales with screen size — the launcher now also runs on the LG at 3840x2160.**
+  A full-screen `filter: blur(64px)` layer with an endless `drift` animation made Chromium
+  re-blur every pixel every frame: launcher GPU process at 71% SM, card at **91 W vs 30 W**
+  with the launcher hidden (measured 2026-11-08). Fixed by rendering `.ambient-layer` at 1/8
+  size with `blur(8px)` and scaling it up 8× (`--ds` in `base.css`; same look, ~35 W total).
+  Never put a large-radius `filter`/`backdrop-filter` on a full-screen *animated* layer;
+  measure with `nvidia-smi pmon -s u` + power draw, launcher shown vs `launcherctl hide`.
 - `main/window.js` logs renderer console errors + `render-process-gone` into
   the launcher log — keep this; renderer failures are otherwise silent black.
 
@@ -147,7 +162,8 @@ npm test                                   # 23 unit tests — no X/Steam/pad ne
 ./bin/launcher.sh                          # run (sets env itself; works from SSH)
 ./bin/launcherctl <cmd> [appid]            # ping|status|frozen|launch|play|suspend|
                                            # resume|close|force-kill|clear-stale|
-                                           # resume-all|resync|show|hide|quit
+                                           # resume-all|resync|show|hide|quit|
+                                           # audio-list|audio-set <auto|SINK>
 ./test/test-launcher-quick-resume.sh A B   # 30-assertion suite; needs 2 running
                                            # games + the launcher up; drives
                                            # launcherctl (same queue as the UI)
@@ -172,6 +188,10 @@ still passes (the scripts must remain untouched and equivalent).
 | `main/window.js` | Kiosk window, overlay mode, resolution-change refit, renderer logging. |
 | `main/control.js` | Unix socket `/run/user/1000/launcher.sock` (launcherctl + tests + screenshot). |
 | `main/library.js` + `tools/steam-library.py` | Steam library via the host's `sync-steam-apps.py` (SKIP_NAME filter, PNG transcode — single-sourced there, never duplicated). |
+| `renderer/screens/settings.js` + `styles/settings.css` | **Settings** (Start in the Library): full-screen two panes — Audio (output list), Display (live mode/res/Hz from `display-mode.sh status` + guarded "Switch to LG now", refused while a stream is live), Interface (animations, ambient bg, glyphs, singleGameMode → `config.set`), Debug (opens the Debug screen; B returns to Settings). View+Start still jumps straight to Debug. |
+| `main/display.js` | Thin client of the host's `display-mode.sh` (status / guarded local switch). |
+| `renderer/components/volume.js` | Shared **volume row** (Settings → Audio top + inline Guide-overlay row). User-approved spec 2026-11-08: controls the **current local output device** only (never the game master / never the stream); ◀ ▶ = 5% steps 0–100 (hard cap, no boost), A = mute toggle, `sfx.tick()` at the new level (plays even with UI sounds off); disabled with a note while streaming ("adjust on your device") or when the output is "Stream only". Rules live in host `audio-output.sh volume`; `launcherctl volume [get\|up\|down\|mute]`. |
+| `main/audio.js` + `renderer/components/audio-picker.js` | Local audio output picker. Thin client of the host's `~/moonlight/audio/audio-output.sh`, which owns every rule (no mid-stream changes, never `VirtualSurround71`). Shown inside Settings → Audio, and as a quick dialog from the overlay's "Audio output" item. Start is deferred 250 ms so the View+Start Debug chord never opens Settings. Never re-implement the sink rules here. |
 | `renderer/start-game.js` | Shared play entry; singleGameMode confirm lives here. |
 | `renderer/screens/` | library / overlay / debug views (dumb views over state snapshots). |
 | `config.default.json` | Defaults; user overrides merge from `config.json` (gitignored). |

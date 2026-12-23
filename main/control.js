@@ -6,6 +6,8 @@ const net = require('net');
 const fs = require('fs');
 const { RUN } = require('./util');
 const { log } = require('./logger');
+const audio = require('./audio');
+const display = require('./display');
 
 const SOCK = `${RUN}/launcher.sock`;
 
@@ -65,6 +67,11 @@ function startControl({ lifecycle, library, window: win, app }) {
         require('fs').writeFileSync(p, img.toPNG());
         return { ok: true, path: p };
       }
+      case 'arrange-windows': return display.arrangeWindows();
+      case 'display-status': return display.status();
+      case 'audio-list': return audio.list();
+      case 'volume': return audio.volume(req.vcmd || appid || 'get', req.level);   // launcherctl volume [get|up|down|mute]
+      case 'audio-set': return audio.set(req.id || appid);   // launcherctl audio-set <auto|SINK>
       case 'show': win.showLibrary(); return { ok: true };
       case 'hide': win.hide(); return { ok: true };
       case 'quit': setTimeout(() => app.quit(), 100); return { ok: true };

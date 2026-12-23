@@ -8,9 +8,11 @@ const root = () => document.getElementById('dialog-root');
 
 export function dialogOpen() { return state !== null; }
 
-export function confirmDialog({ title, body, buttons }) {
+// vertical: stack buttons as a list (pickers); focused: initial index (default = last).
+export function confirmDialog({ title, body, buttons, vertical = false, focused }) {
   return new Promise((resolve) => {
-    state = { buttons, focused: buttons.length - 1, resolve };
+    const f = Number.isInteger(focused) && focused >= 0 && focused < buttons.length ? focused : buttons.length - 1;
+    state = { buttons, focused: f, resolve };
     const r = root();
     r.innerHTML = `
       <div class="dialog">
@@ -21,10 +23,18 @@ export function confirmDialog({ title, body, buttons }) {
     r.querySelector('h2').textContent = title;
     r.querySelector('p').textContent = body || '';
     const btnRow = r.querySelector('.dialog-buttons');
+    btnRow.classList.toggle('vertical', vertical);
     buttons.forEach((b, i) => {
       const el = document.createElement('div');
       el.className = 'dialog-btn' + (b.danger ? ' danger' : '');
       el.textContent = b.label;
+      if (b.detail) {
+        const d = document.createElement('span');
+        d.className = 'dialog-btn-detail';
+        d.textContent = b.detail;
+        el.appendChild(d);
+      }
+      if (b.selected) el.classList.add('selected');
       el.dataset.i = i;
       btnRow.appendChild(el);
     });
