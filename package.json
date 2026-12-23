@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/unit/"
+    "test": "node --test \"test/unit/*.test.js\""
   },
   "license": "MIT",
   "devDependencies": {

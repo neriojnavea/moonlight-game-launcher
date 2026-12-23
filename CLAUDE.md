@@ -158,7 +158,7 @@ scripts (`~/moonlight/suspend-game.sh`, `resume-game.sh`, `gamectl`,
 ## 7. Commands
 
 ```bash
-npm test                                   # 23 unit tests — no X/Steam/pad needed
+npm test                                   # 35 unit tests — no X/Steam/pad needed
 ./bin/launcher.sh                          # run (sets env itself; works from SSH)
 ./bin/launcherctl <cmd> [appid]            # ping|status|frozen|launch|play|suspend|
                                            # resume|close|force-kill|clear-stale|
